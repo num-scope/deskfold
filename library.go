@@ -154,11 +154,10 @@ func entryFor(path string) (as.Entry, error) {
 		return as.Entry{}, err
 	}
 	item := as.Entry{Name: filepath.Base(full), Target: full, Kind: as.File}
-	if info.IsDir() {
+	if as.IsApplication(full, info) {
+		item.Kind = as.Application
+	} else if info.IsDir() {
 		item.Kind = as.Directory
-		if strings.EqualFold(filepath.Ext(full), ".app") {
-			item.Kind = as.Application
-		}
 	} else {
 		if !as.IsDocument(full, info) {
 			return item, fmt.Errorf("请在「本地服务」中配置脚本或可执行文件")

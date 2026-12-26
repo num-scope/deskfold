@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 	"net/url"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -146,7 +146,7 @@ func (a *app) workspaceEditor(create bool) {
 	})
 	formField("项目目录（可选）", func() {
 		a.folderInput(project, "项目目录")
-		ui.Show(func() bool { return strings.TrimSpace(project.Get()) != "" || track.Get() }, func() {
+		ui.Show(func() bool { return a.canCapture() && (strings.TrimSpace(project.Get()) != "" || track.Get()) }, func() {
 			ui.Checkbox(track, "切出时收录此目录中打开的文档（需辅助功能权限）").Style(s.MarginTop(4))
 		})
 	})
@@ -169,14 +169,21 @@ func (a *app) addDialog() {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		d.Action("文件或应用", d.File, false, func() { a.pickFiles(false) })
 		d.Action("文件夹", d.Folder, false, func() { a.pickFiles(true) })
-		d.Action("采集窗口", capture, false, func() { a.open("capture") })
+		if a.canCapture() {
+			d.Action("采集窗口", capture, false, func() { a.open("capture") })
+		}
 	})
 	d.Rule()
 	reuse := ui.NewSignal(false)
 	ui.Column().Style(s.Gap(10)).Children(func() {
 		ui.Text("终端目录").Style(d.Strong)
 		ui.Row().Style(s.Gap(8)).Children(func() {
-			for _, v := range []struct{ label, bundle string }{{"终端", as.AppleTerminal}, {"Ghostty", as.Ghostty}} {
+			type terminal struct{ label, bundle string }
+			terminals := []terminal{{"终端", ""}}
+			if runtime.GOOS == "darwin" {
+				terminals = []terminal{{"终端", as.AppleTerminal}, {"Ghostty", as.Ghostty}}
+			}
+			for _, v := range terminals {
 				d.Action(v.label, prompt, false, func() {
 					a.close()
 					d.Choose(a.win, mygo.OpenDialogOptions{Title: "选择终端目录", Directory: true}, func(paths []string) {
@@ -191,7 +198,9 @@ func (a *app) addDialog() {
 				})
 			}
 		})
-		ui.Checkbox(reuse, "复用已打开的目录（需自动化权限）")
+		if runtime.GOOS == "darwin" {
+			ui.Checkbox(reuse, "复用已打开的目录（需自动化权限）")
+		}
 	})
 	d.Rule()
 	address, msg := ui.NewSignal(""), ui.NewSignal("")
@@ -219,7 +228,9 @@ func (a *app) addDialog() {
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Text("网页").Style(d.Strong)
 			ui.Spacer()
-			ui.Segmented(targetApp, "默认浏览器", "Chrome", "Safari").Label("浏览器")
+			if runtime.GOOS == "darwin" {
+				ui.Segmented(targetApp, "默认浏览器", "Chrome", "Safari").Label("浏览器")
+			}
 		})
 		ui.TextInput(address).OnSubmit(submit).Label("网页地址").Placeholder("粘贴完整网址").Style(s.Height(32)).Focus()
 		ui.Show(func() bool { return targetApp.Get() != 0 }, func() {
@@ -266,7 +277,11 @@ func (a *app) itemDialog(index int) {
 				return "系统默认"
 			}).Style(d.Caption, d.Flex, s.SingleLine(true))
 			d.Action("选择应用", nil, false, func() {
-				d.Choose(a.win, mygo.OpenDialogOptions{Title: "选择应用程序", DefaultPath: "/Applications"}, func(paths []string) {
+				opts := mygo.OpenDialogOptions{Title: "选择应用程序"}
+				if runtime.GOOS == "darwin" {
+					opts.DefaultPath = "/Applications"
+				}
+				d.Choose(a.win, opts, func(paths []string) {
 					if len(paths) > 0 {
 						opener.Set(paths[0])
 					}
@@ -324,6 +339,9 @@ func (a *app) itemDialog(index int) {
 				v.Tabs = append(v.Tabs, e.Tabs[i])
 			}
 		}
+		if v.Opener != "" && v.Opener != e.Opener && !as.AvailableApplication(v.Opener) {
+			return fmt.Errorf("请选择本机应用程序")
+		}
 		if err := v.Validate(); err != nil {
 			return err
 		}
@@ -337,19 +355,7 @@ func (a *app) itemDialog(index int) {
 
 func (a *app) access() {
 	ui.Text("权限与数据").Style(d.Title)
-	ui.Column().Style(s.Gap(6)).Children(func() {
-		a.permissionStatus()
-		ui.Text("用于读取打开的文档和还原窗口位置。手动添加文件无需此权限。").Style(d.Caption)
-	})
-	ui.Column().Style(s.Gap(6)).Children(func() {
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Text("自动化").Style(d.Strong)
-			ui.Spacer()
-			d.Action("系统设置", nil, false, func() { a.settings("Automation") }).Label("打开自动化设置")
-		})
-		ui.Text("读取指定应用的标签页、目录和窗口。采集 Safari 前请关闭私人窗口。").Style(d.Caption)
-	})
-	d.Rule()
+	a.automationSettings()
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		ui.Text("本地存储").Style(d.Strong)
 		ui.Text("当前和上一份记录均以明文保存，包含路径、网址、标题、笔记和命令。").Style(d.Caption)
@@ -357,67 +363,11 @@ func (a *app) access() {
 		ui.Text(a.file).Style(d.Small, s.MaxLines(3), s.Padding(8, 12), s.Background(paper), s.Radius(6)).Tooltip(a.file).Selectable()
 	})
 	ui.Row().Style(s.Gap(8)).Children(func() {
-		d.Action("在访达中显示", d.Folder, false, func() { go exec.Command("/usr/bin/open", filepath.Dir(a.file)).Run() })
+		d.Action("打开数据目录", d.Folder, false, func() { go mygo.Shell.OpenPath(filepath.Dir(a.file)) })
 		ui.Spacer()
 		d.Action("关闭", nil, true, a.close)
 	})
 }
-func (a *app) settings(kind string) {
-	go exec.Command("/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_"+kind).Run()
-}
-func (a *app) permissionStatus() {
-	ui.Row().Style(s.Gap(8)).Children(func() {
-		ui.Text("辅助功能").Style(d.Strong)
-		if as.HasAccess() {
-			tag("已授权", good)
-		} else {
-			tag("未授权 · 仅记录应用", amber)
-		}
-		ui.Spacer()
-		d.Action("系统设置", nil, false, func() { a.settings("Accessibility") }).Label("打开辅助功能设置")
-	})
-}
-func (a *app) captureDialog() {
-	ui.Column().Style(s.Gap(6)).Children(func() {
-		ui.Text("采集窗口").Style(d.Title)
-		ui.Text("只读取勾选的来源，确认后保存。").Style(d.Caption)
-	})
-	windows, finder, chrome, safari, terminal, ghostty := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
-	ui.Column().Style(s.Gap(8)).Children(func() {
-		ui.Checkbox(windows, "桌面应用、文档和窗口位置")
-		a.permissionStatus()
-	})
-	d.Rule()
-	ui.Column().Style(s.Gap(12)).Children(func() {
-		ui.Text("以下来源需要自动化权限").Style(d.Caption)
-		ui.Checkbox(finder, "访达目录")
-		ui.Row().Style(s.Gap(16)).Children(func() {
-			ui.Checkbox(terminal, "终端工作目录").Style(d.Flex)
-			ui.Checkbox(ghostty, "Ghostty 工作目录").Style(d.Flex)
-		})
-		ui.Row().Style(s.Gap(16)).Children(func() {
-			ui.Checkbox(chrome, "Chrome 普通标签页").Style(d.Flex)
-			ui.Checkbox(safari, "Safari 标签页").Style(d.Flex)
-		})
-		ui.Show(func() bool { return chrome.Get() || safari.Get() }, func() {
-			ui.Text(func() string {
-				if safari.Get() {
-					return "Safari 可能包含私人标签页。请先关闭私人窗口，并检查网址中的敏感信息。"
-				}
-				return "网址可能含敏感信息，请在保存前核对。"
-			}).Style(d.Caption, s.TextColor(amber))
-		})
-	})
-	a.confirm("预览", func() error {
-		sc := as.Scope{Windows: windows.Peek(), Finder: finder.Peek(), Chrome: chrome.Peek(), Safari: safari.Peek(), Terminal: terminal.Peek(), Ghostty: ghostty.Peek()}
-		if !sc.Windows && !sc.Finder && !sc.Chrome && !sc.Safari && !sc.Terminal && !sc.Ghostty {
-			return fmt.Errorf("请至少选择一项")
-		}
-		a.capture(sc)
-		return nil
-	})
-}
-
 func (a *app) candidates(m *modal) {
 	selected := make([]*ui.Signal[bool], len(m.candidates))
 	for i := range selected {

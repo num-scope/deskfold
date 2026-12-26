@@ -4,6 +4,13 @@
   "identifier": "com.numscope.deskfold",
   "version": "1.0.2",
   "out": "build",
+  "linux": {
+    "depends": {
+      "deb": ["lsof", "procps", "xdg-utils"],
+      "rpm": ["lsof", "procps-ng", "xdg-utils"],
+      "arch": ["lsof", "procps-ng", "xdg-utils"]
+    }
+  },
   "macos": {
     "minimumSystemVersion": "13.0",
     "infoPlist": {

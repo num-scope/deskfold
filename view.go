@@ -14,6 +14,13 @@ import (
 
 const sidebarWidth = 233
 
+func shortcut(key string) string {
+	if ui.Cmd == ui.Super {
+		return "⌘" + key
+	}
+	return "Ctrl+" + key
+}
+
 var (
 	purple      = s.Hex("#5056C9")
 	lavender    = s.Hex("#E7EAFE")
@@ -91,7 +98,7 @@ func (a *app) view() {
 		ui.Shortcut(ui.Cmd, key, func() { a.jump(i) })
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
-		if !a.locked() && a.dialog.Peek() == nil {
+		if a.canCapture() && !a.locked() && a.dialog.Peek() == nil {
 			a.refresh()
 		}
 	})
@@ -130,11 +137,13 @@ func (a *app) toolbar() {
 				if w.Previous != nil {
 					d.Tool("恢复上一份现场记录", d.Back, a.rollback)
 				}
-				if w.TrackProject || slices.ContainsFunc(w.Items, func(v as.Entry) bool { return v.Follow }) {
-					d.Tool("更新跟踪的窗口", d.Refresh, a.refresh).Tooltip("更新跟踪的窗口  ⌘S")
+				if a.canCapture() {
+					if w.TrackProject || slices.ContainsFunc(w.Items, func(v as.Entry) bool { return v.Follow }) {
+						d.Tool("更新跟踪的窗口", d.Refresh, a.refresh).Tooltip("更新跟踪的窗口  " + shortcut("S"))
+					}
+					d.Action("采集窗口", capture, false, func() { a.open("capture") })
 				}
-				d.Action("采集窗口", capture, false, func() { a.open("capture") })
-				d.Action("添加资源", d.Add, false, func() { a.open("add") }).Tooltip("添加文件、应用、网页或终端目录  ⌘O")
+				d.Action("添加资源", d.Add, false, func() { a.open("add") }).Tooltip("添加文件、应用、网页或终端目录  " + shortcut("O"))
 			case 1:
 				if len(w.Services) > 0 {
 					refs := book.references()
@@ -164,7 +173,7 @@ func (a *app) sidebar() {
 		ui.Row().Style(s.Padding(0, 4, 0, 8)).Children(func() {
 			ui.Text("工作区").Style(d.Strong, s.FontSize(15))
 			ui.Spacer()
-			d.Tool("新建工作区", d.Add, func() { a.open("new") }).Tooltip("新建工作区  ⌘N").Disabled(a.locked)
+			d.Tool("新建工作区", d.Add, func() { a.open("new") }).Tooltip("新建工作区  " + shortcut("N")).Disabled(a.locked)
 		})
 		ui.ScrollView().Style(s.Gap(4), d.Flex).Disabled(a.locked).Children(func() {
 			ui.Dynamic(func() {
@@ -195,7 +204,7 @@ func (a *app) sidebar() {
 						} else if len(w.Items)+len(w.Services) > 0 || w.Note != "" {
 							title := "直接进入 " + w.Name
 							if i < 9 {
-								title += fmt.Sprintf("  ⌘%d", i+1)
+								title += "  " + shortcut(fmt.Sprint(i+1))
 							}
 							d.Tool(title, d.Play, func() { a.jump(i) }).Style(s.Width(23), s.TextColor(purple))
 						}
@@ -270,7 +279,7 @@ func (a *app) heading(l *library, w workspace) {
 				label = "进入工作区"
 			}
 			d.Action(label, d.Play, true, a.enter).Style(s.Height(36), s.Padding(0, 15)).Disabled(a.locked).
-				Tooltip("打开资源和已授权的服务，保留其他窗口  ⌘↵")
+				Tooltip("打开资源和已授权的服务，保留其他窗口  " + shortcut("↵"))
 		}
 	})
 	if w.Note != "" {

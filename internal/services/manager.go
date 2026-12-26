@@ -6,13 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -67,6 +64,7 @@ type Status struct {
 func (s Status) Live() bool { return s.PID > 0 }
 
 type process struct {
+	group   processGroup
 	mu      sync.Mutex
 	status  Status
 	port    int
@@ -152,23 +150,24 @@ func (m *Manager) Start(ctx context.Context, spec Spec) error {
 		}
 		return fmt.Errorf("服务%s：%s", status.State, status.Message)
 	}
-	if spec.Port > 0 && hasListener(ctx, spec.Port) {
-		m.mu.Unlock()
-		return fmt.Errorf("端口 %d 已有监听，未触碰已有进程", spec.Port)
+	if spec.Port > 0 {
+		busy, err := hasListener(ctx, spec.Port)
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		if busy {
+			m.mu.Unlock()
+			return fmt.Errorf("端口 %d 已有监听，未触碰已有进程", spec.Port)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
 		return err
 	}
 	p := &process{done: make(chan struct{}), port: spec.Port}
-	cmd := exec.Command("/bin/zsh", "-lc", spec.Command)
-	cmd.Dir = spec.Dir
-	cmd.Env = append(cmd.Environ(), "NO_COLOR=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stdout = p
-	cmd.Stderr = p
-	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	cmd, err := p.group.start(spec, p)
+	if err != nil {
 		m.mu.Unlock()
 		return err
 	}
@@ -189,7 +188,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) error {
 		}
 		// A foreground launcher can exit before its children. Retain ownership
 		// of that group while any processes are still present.
-		if syscall.Kill(-pid, 0) == nil {
+		if p.group.alive(pid) {
 			p.status = Status{PID: pid, State: Pending, Message: "主进程已退出，进程组仍有子进程"}
 		}
 		close(p.done)
@@ -232,7 +231,7 @@ func (p *process) waitReady(ctx context.Context, port int) error {
 			if !curr.Live() || curr.State == Stopping {
 				return errors.New("服务已停止")
 			}
-			if port > 0 && !slices.Contains(ports(ctx, []int{curr.PID})[curr.PID], port) {
+			if port > 0 && !slices.Contains(ports(ctx, map[int]*processGroup{curr.PID: &p.group})[curr.PID], port) {
 				continue
 			}
 			p.mu.Lock()
@@ -266,18 +265,18 @@ func (m *Manager) Stop(id string) error {
 	}
 	p.waiting = false
 	p.status.State = Stopping
-	e := syscall.Kill(-pid, syscall.SIGTERM)
-	if e != nil && e != syscall.ESRCH {
+	e := p.group.signal(pid)
+	if e != nil {
 		p.status.State = Pending
-		p.status.Message = "请求终止失败"
+		p.status.Message = "请求终止失败：" + e.Error()
 	}
 	p.mu.Unlock()
-	if e != nil && e != syscall.ESRCH {
+	if e != nil {
 		return e
 	}
 	until := time.Now().Add(5 * time.Second)
 	for time.Now().Before(until) {
-		if syscall.Kill(-pid, 0) == syscall.ESRCH {
+		if !p.group.alive(pid) {
 			p.mu.Lock()
 			p.status = Status{State: Stopped}
 			p.mu.Unlock()
@@ -294,12 +293,6 @@ func (m *Manager) Stop(id string) error {
 	p.status.Message = "未能正常退出，请查看日志"
 	p.mu.Unlock()
 	return errors.New("停止超时，未强制终止")
-}
-
-func hasListener(ctx context.Context, port int) bool {
-	cmd := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN", "-Fp")
-	b, _ := cmd.Output()
-	return len(b) > 0
 }
 
 // Forget releases bounded output buffers after the last association is removed.

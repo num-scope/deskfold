@@ -29,7 +29,7 @@ type modal struct {
 type app struct {
 	win           *mygo.Window
 	file          string
-	mac           as.Backend
+	backend       as.Backend
 	procs         *svc.Manager
 	book          ui.Signal[*library]
 	selected, tab ui.Signal[int]
@@ -45,7 +45,7 @@ func start(file string) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &app{file: file, mac: as.Mac{}, procs: svc.New()}
+	a := &app{file: file, backend: as.Native{}, procs: svc.New()}
 	a.book.Set(&l)
 	a.selected.Set(max(0, l.find(l.Active)))
 	return a, nil
@@ -246,9 +246,18 @@ func (a *app) begin(label string, run func(context.Context) func()) {
 	}()
 }
 
+func (a *app) canCapture() bool {
+	_, ok := a.backend.(as.Capturer)
+	return ok
+}
+
 func (a *app) capture(sc as.Scope) {
+	source, ok := a.backend.(as.Capturer)
+	if !ok {
+		return
+	}
 	a.begin("正在采集窗口", func(ctx context.Context) func() {
-		entries, logs := a.mac.Capture(ctx, sc)
+		entries, logs := source.Capture(ctx, sc)
 		return func() {
 			if ctx.Err() != nil {
 				return
@@ -263,7 +272,7 @@ func (a *app) refresh() {
 	i := a.selected.Peek()
 	a.begin("正在更新跟踪的窗口", func(ctx context.Context) func() {
 		w := &l.Work[i]
-		live, rows := as.RefreshProject(ctx, a.mac, w.Items, w.trackedProject())
+		live, rows := as.RefreshProject(ctx, a.backend, w.Items, w.trackedProject())
 		if len(rows) > 0 {
 			w.snapshot(live)
 		}
@@ -293,7 +302,7 @@ func (a *app) enter() {
 		from := l.find(l.Active)
 		if from >= 0 && from != i {
 			old := &l.Work[from]
-			current, log := as.RefreshProject(ctx, a.mac, old.Items, old.trackedProject())
+			current, log := as.RefreshProject(ctx, a.backend, old.Items, old.trackedProject())
 			if ctx.Err() != nil {
 				return func() {}
 			}
@@ -317,7 +326,7 @@ func (a *app) enter() {
 			rows = append(rows, a.procs.Launch(ctx, l.Catalog, w.Services, true)...)
 		}
 		if ctx.Err() == nil {
-			items, result := a.mac.Restore(ctx, w.Items)
+			items, result := a.backend.Restore(ctx, w.Items)
 			w.Items = items
 			rows = append(rows, result...)
 			// A failed launch alone does not make the target the current workspace.
@@ -347,7 +356,7 @@ func (a *app) reopen(index int) {
 	w := &l.Work[i]
 	v := w.Items[index]
 	a.begin("正在恢复 "+v.Name, func(ctx context.Context) func() {
-		items, reports := a.mac.Restore(ctx, []as.Entry{v})
+		items, reports := a.backend.Restore(ctx, []as.Entry{v})
 		if len(items) == 1 {
 			w.Items[index] = items[0]
 		}
@@ -485,7 +494,7 @@ func (a *app) storeWorkspace(name, note, project string, create, track bool) err
 
 func (a *app) openServiceURL(url string) {
 	a.begin("正在打开本地网址", func(ctx context.Context) func() {
-		_, rows := a.mac.Restore(ctx, []as.Entry{{Kind: as.Link, Name: url, Target: url}})
+		_, rows := a.backend.Restore(ctx, []as.Entry{{Kind: as.Link, Name: url, Target: url}})
 		return func() { a.finish(rows) }
 	})
 }

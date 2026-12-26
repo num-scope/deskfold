@@ -8,8 +8,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+)
+
+const (
+	Chrome        = "com.google.Chrome"
+	Safari        = "com.apple.Safari"
+	Finder        = "com.apple.finder"
+	Ghostty       = "com.mitchellh.ghostty"
+	AppleTerminal = "com.apple.Terminal"
 )
 
 type Kind string
@@ -92,9 +101,18 @@ func IsWeb(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(value, "\r\n\x00")
 }
+func AvailableApplication(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && IsApplication(path, info)
+}
+
 func (e Entry) Validate() error {
-	if e.Opener != "" && ((e.Kind != File && e.Kind != Directory) || !filepath.IsAbs(e.Opener) || !strings.EqualFold(filepath.Ext(e.Opener), ".app")) {
-		return fmt.Errorf("请指定本地应用程序")
+	if e.Opener != "" {
+		ext := strings.ToLower(filepath.Ext(e.Opener))
+		if (e.Kind != File && e.Kind != Directory) || !filepath.IsAbs(e.Opener) ||
+			runtime.GOOS == "darwin" && ext != ".app" || runtime.GOOS == "windows" && ext != ".exe" {
+			return fmt.Errorf("请指定本地应用程序")
+		}
 	}
 	if strings.TrimSpace(e.Name) == "" {
 		return fmt.Errorf("资源缺少名称")
@@ -153,8 +171,11 @@ type Scope struct {
 	Windows, Finder, Chrome, Safari, Terminal, Ghostty bool
 	Bundles                                            []string
 }
-type Backend interface {
+type Capturer interface {
 	Capture(context.Context, Scope) ([]Entry, []Report)
+}
+
+type Backend interface {
 	Restore(context.Context, []Entry) ([]Entry, []Report)
 }
 
@@ -209,7 +230,11 @@ func RefreshProject(ctx context.Context, backend Backend, old []Entry, project s
 	} else if !follow {
 		return out, nil
 	}
-	live, logs := backend.Capture(ctx, sc)
+	capture, ok := backend.(Capturer)
+	if !ok {
+		return out, []Report{{"跟踪窗口", Skipped, "系统没有提供此窗口信息，已保留原记录"}}
+	}
+	live, logs := capture.Capture(ctx, sc)
 	n := 0
 	for i, e := range out {
 		if !e.Follow {
@@ -282,7 +307,7 @@ func RefreshProject(ctx context.Context, backend Backend, old []Entry, project s
 
 func IsDocument(path string, info os.FileInfo) bool {
 	ext := strings.ToLower(filepath.Ext(path))
-	return info.Mode().IsRegular() && info.Mode()&0111 == 0 && !slices.Contains([]string{".command", ".sh", ".zsh", ".tool", ".terminal", ".webloc", ".url", ".scpt", ".workflow", ".app", ".pkg", ".dmg", ".jar", ".action", ".osax"}, ext)
+	return info.Mode().IsRegular() && info.Mode()&0111 == 0 && !slices.Contains([]string{".command", ".sh", ".zsh", ".tool", ".terminal", ".webloc", ".url", ".scpt", ".workflow", ".app", ".pkg", ".dmg", ".jar", ".action", ".osax", ".exe", ".bat", ".cmd", ".com", ".msi", ".lnk", ".ps1", ".vbs", ".wsf", ".hta", ".scr", ".desktop", ".appimage"}, ext)
 }
 
 func Merge(old []Entry, add ...Entry) []Entry {

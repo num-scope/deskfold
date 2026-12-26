@@ -219,7 +219,7 @@ func (a *app) serviceEditor(v svc.Spec) {
 	})
 	formField("启动命令", func() {
 		ui.TextInput(command).Label("输入启动命令").Placeholder("如 pnpm run dev").Style(s.Height(32))
-		ui.Text("用 /bin/zsh -lc 执行。仅填写可信的前台命令，勿包含密码或令牌。").Style(d.Caption)
+		ui.Text("用 " + svc.Shell + " 执行。仅填写可信的前台命令，勿包含密码或令牌。").Style(d.Caption)
 	})
 	if len(labels) > 1 {
 		ui.Row().Style(s.Gap(12)).Children(func() {

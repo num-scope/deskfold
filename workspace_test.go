@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -48,7 +49,7 @@ func TestWorkspaceRoundTrip(t *testing.T) {
 	}
 	live := doc(root, "notes.md")
 	outside := doc(t.TempDir(), "outside.md")
-	a.mac = testDesktop{[]as.Entry{live, outside}}
+	a.backend = testDesktop{[]as.Entry{live, outside}}
 	window := ui.NewTester(a.view, 990, 655)
 	defer window.Close()
 	tick := func() {
@@ -86,7 +87,11 @@ func TestWorkspaceRoundTrip(t *testing.T) {
 	click("添加服务")
 	click("手动配置")
 	typeIn("输入服务名称", "worker")
-	typeIn("输入启动命令", "exec /bin/sleep 60")
+	command := "exec /bin/sleep 60"
+	if runtime.GOOS == "windows" {
+		command = "ping.exe -n 61 127.0.0.1"
+	}
+	typeIn("输入启动命令", command)
 	click("切出时休眠，切回时重启")
 	click("保存")
 	if len(a.here().Services) != 1 {
@@ -123,7 +128,7 @@ func TestWorkspaceRoundTrip(t *testing.T) {
 		t.Fatalf("reload: %+v", stored)
 	}
 	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm()&0077 != 0 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		t.Fatal("private state file permissions")
 	}
 

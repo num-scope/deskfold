@@ -13,19 +13,18 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 	"unsafe"
 )
 
-const (
-	Chrome        = "com.google.Chrome"
-	Safari        = "com.apple.Safari"
-	Finder        = "com.apple.finder"
-	Ghostty       = "com.mitchellh.ghostty"
-	AppleTerminal = "com.apple.Terminal"
-)
+type Native = Mac
+
+func IsApplication(path string, info os.FileInfo) bool {
+	return info.IsDir() && strings.EqualFold(filepath.Ext(path), ".app")
+}
 
 type Mac struct{}
 

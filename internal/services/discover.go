@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -57,6 +58,9 @@ func Discover(root string) []Spec {
 		}
 		if exists("pyproject.toml") || exists("requirements.txt") {
 			python := "python3"
+			if runtime.GOOS == "windows" {
+				python = "python"
+			}
 			if exists("uv.lock") {
 				python = "uv run python"
 			}

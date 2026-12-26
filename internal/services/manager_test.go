@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,8 +25,13 @@ func TestListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
+	defer stop()
 	fmt.Println("helper ready")
-	time.Sleep(time.Minute)
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Minute):
+	}
 }
 
 func TestManagedGroup(t *testing.T) {
@@ -40,6 +47,10 @@ func TestManagedGroup(t *testing.T) {
 	}
 	m := New()
 	spec := Spec{ID: "worker", Name: "worker", Command: "exec env DESKFOLD_TEST_PORT=" + strconv.Itoa(port) + " '" + strings.ReplaceAll(exe, "'", "'\\''") + "' -test.run '^TestListener$'", Port: port, Dir: t.TempDir(), Auto: true, Sleep: true}
+	if runtime.GOOS == "windows" {
+		t.Setenv("DESKFOLD_TEST_PORT", strconv.Itoa(port))
+		spec.Command = "\"" + exe + "\" -test.run TestListener"
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	if err := m.Start(ctx, spec); err == nil || m.Live() {
@@ -60,9 +71,9 @@ func TestManagedGroup(t *testing.T) {
 	if !m.Live() {
 		t.Fatal("shared worker stopped")
 	}
-	m.Sleep(ctx, c, ids, map[string]int{spec.ID: 1}, false)
+	reports := m.Sleep(ctx, c, ids, map[string]int{spec.ID: 1}, false)
 	if m.Live() {
-		t.Fatal("worker did not stop")
+		t.Fatalf("worker did not stop: %+v / %+v", reports, m.Status(spec.ID))
 	}
 }
 
