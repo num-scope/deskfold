@@ -1,0 +1,79 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The helper listens on loopback only. It exercises real process ownership
+// and non-destructive conflict handling without launching user scripts.
+func TestListener(t *testing.T) {
+	p := os.Getenv("DESKFOLD_TEST_PORT")
+	if p == "" {
+		return
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	fmt.Println("helper ready")
+	time.Sleep(time.Minute)
+}
+
+func TestManagedGroup(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	defer l.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	spec := Spec{ID: "worker", Name: "worker", Command: "exec env DESKFOLD_TEST_PORT=" + strconv.Itoa(port) + " '" + strings.ReplaceAll(exe, "'", "'\\''") + "' -test.run '^TestListener$'", Port: port, Dir: t.TempDir(), Auto: true, Sleep: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	if err := m.Start(ctx, spec); err == nil || m.Live() {
+		t.Fatal("external port was not protected")
+	}
+	l.Close()
+	defer m.Stop(spec.ID)
+	if err := m.Start(ctx, spec); err != nil {
+		t.Fatalf("start: %s %s", err, m.Logs(spec.ID))
+	}
+	state := m.Sample()[spec.ID]
+	if state.RSS == 0 || len(state.Ports) == 0 || state.Ports[0] != port || state.State != Ready {
+		t.Fatalf("sample: %+v", state)
+	}
+	c := Catalog{spec.ID: spec}
+	ids := []string{spec.ID}
+	m.Sleep(ctx, c, ids, map[string]int{spec.ID: 2}, false)
+	if !m.Live() {
+		t.Fatal("shared worker stopped")
+	}
+	m.Sleep(ctx, c, ids, map[string]int{spec.ID: 1}, false)
+	if m.Live() {
+		t.Fatal("worker did not stop")
+	}
+}
+
+func TestOrdering(t *testing.T) {
+	c := Catalog{"app": {After: "service"}, "service": {After: "db"}, "db": {}}
+	order, err := c.Order([]string{"app", "db"})
+	if err != nil || strings.Join(order, ",") != "db,service,app" {
+		t.Fatal(order, err)
+	}
+	c["db"] = Spec{After: "app"}
+	if _, err := c.Order([]string{"db"}); err == nil {
+		t.Fatal("cycle ignored")
+	}
+}

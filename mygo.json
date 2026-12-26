@@ -1,0 +1,18 @@
+{
+  "name": "Deskfold",
+  "slug": "deskfold",
+  "identifier": "com.numscope.deskfold",
+  "version": "1.0.2",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "infoPlist": {
+      "NSAppleEventsUsageDescription": "在你请求时获取和恢复所选浏览器的普通标签页、Finder 和终端窗口。",
+      "CFBundleDevelopmentRegion": "zh_CN",
+      "CFBundleLocalizations": [
+        "zh_CN",
+        "en"
+      ]
+    }
+  }
+}
