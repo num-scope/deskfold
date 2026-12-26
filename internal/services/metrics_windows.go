@@ -14,8 +14,7 @@ import (
 var tcpTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 var memoryInfo = kernel.NewProc("K32GetProcessMemoryInfo")
 
-// TCP_TABLE_OWNER_PID_LISTENER returns only the listening sockets, with
-// the local port in network byte order and the owning PID in host order.
+// listeners 遍历系统 IPv4 和 IPv6 的 TCP 监听表，将本地端口和所属进程编号交给 visit
 func listeners(ctx context.Context, visit func(int, uintptr)) error {
 	for _, family := range []struct{ af, row, port int }{{windows.AF_INET, 24, 8}, {windows.AF_INET6, 56, 20}} {
 		size := uint32(4096)
@@ -43,6 +42,7 @@ func listeners(ctx context.Context, visit func(int, uintptr)) error {
 			}
 			for i := range n {
 				row := data[4+i*family.row:]
+				// 端口按网络字节序存储，行尾的进程编号使用 Windows 本机字节序
 				visit(int(binary.BigEndian.Uint16(row[family.port:])), uintptr(binary.LittleEndian.Uint32(row[family.row-4:])))
 			}
 			break
@@ -51,12 +51,14 @@ func listeners(ctx context.Context, visit func(int, uintptr)) error {
 	return nil
 }
 
+// hasListener 检查本机是否已有进程监听目标 TCP 端口，查询错误单独返回以便阻止误启动
 func hasListener(ctx context.Context, port int) (bool, error) {
 	busy := false
 	err := listeners(ctx, func(p int, _ uintptr) { busy = busy || p == port })
 	return busy, err
 }
 
+// ports 将监听端口按所属进程映射到受管作业，分别去重和排序，端口表查询失败时返回 nil
 func ports(ctx context.Context, groups map[int]*processGroup) map[int][]int {
 	owners := map[uintptr]int{}
 	for id, group := range groups {
@@ -79,6 +81,7 @@ func ports(ctx context.Context, groups map[int]*processGroup) map[int][]int {
 	return out
 }
 
+// sampleUsage 累加每个作业内进程的工作集，并用作业累计 CPU 时间的增量计算区间占用率
 func sampleUsage(ctx context.Context, groups map[int]*processGroup, byGroup map[int]string, states map[string]Status) {
 	for id, group := range groups {
 		st := states[byGroup[id]]
@@ -111,6 +114,7 @@ func sampleUsage(ctx context.Context, groups map[int]*processGroup, byGroup map[
 			now := time.Now()
 			ticks := accounting.User + accounting.Kernel
 			if elapsed := now.Sub(group.lastTime); elapsed > 0 {
+				// 作业计时单位为 100 纳秒，换算成纳秒后再乘 100 得到百分比
 				st.CPU = float64(ticks-group.cpuTicks) * 10000 / float64(elapsed)
 			}
 			group.cpuTicks, group.lastTime = ticks, now

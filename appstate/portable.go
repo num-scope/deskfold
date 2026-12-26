@@ -12,8 +12,10 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// Native 在 Windows 和 Linux 上通过系统打开资源，平台后端仅提供恢复能力
 type Native struct{}
 
+// Restore 依次打开已保存的资源，无法还原窗口布局或浏览器标签组时标记为部分恢复
 func (Native) Restore(ctx context.Context, entries []Entry) ([]Entry, []Report) {
 	var rows []Report
 	for _, v := range entries {
@@ -32,6 +34,7 @@ func (Native) Restore(ctx context.Context, entries []Entry) ([]Entry, []Report) 
 	return slices.Clone(entries), rows
 }
 
+// openResource 校验条目后选择系统默认程序、指定应用或终端，打开本地资源前再次核对文件类型
 func openResource(e Entry) error {
 	if err := e.Validate(); err != nil {
 		return err
@@ -78,6 +81,7 @@ func openResource(e Entry) error {
 	return mygo.Shell.OpenPath(e.Target)
 }
 
+// launch 启动独立应用并在后台等待其退出，返回值只反映启动是否成功
 func launch(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err

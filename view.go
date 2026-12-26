@@ -14,6 +14,7 @@ import (
 
 const sidebarWidth = 233
 
+// shortcut 按平台为按键添加 Command 符号或 Ctrl 前缀，用于界面快捷键提示
 func shortcut(key string) string {
 	if ui.Cmd == ui.Super {
 		return "⌘" + key
@@ -38,14 +39,19 @@ var (
 	settings    = d.Glyph("M3 6h8m4 0h6M3 17h4m4 0h10M11 3v6h4V3ZM7 14v6h4v-6Z")
 )
 
+// tileIcon 以指定的前景色和背景色绘制列表项图标
 func tileIcon(icon *ui.SVG, bg, fg s.Color) {
 	ui.Box().Style(s.Width(36), s.Height(36), s.Align(s.Center), s.Justify(s.Center), d.Fixed, s.Radius(10), s.Background(bg)).Children(func() {
 		ui.Icon(icon).Style(s.Width(19), s.Height(19), s.TextColor(fg))
 	})
 }
+
+// tag 以指定颜色绘制短标签，标记工作区或服务状态
 func tag(text string, col s.Color) {
 	ui.Text(text).Style(s.Padding(4, 8), s.Radius(6), d.Small, s.TextColor(col), s.Background(col.Mix(d.White, 0.91)), s.FontWeight(s.Semibold), d.Fixed)
 }
+
+// view 构建主窗口并注册状态采样、文件拖放、弹窗和工作区快捷键
 func (a *app) view() {
 	d.Theme(purple)
 	a.poll()
@@ -104,6 +110,7 @@ func (a *app) view() {
 	})
 }
 
+// toolbar 根据当前标签页和平台能力选择操作按钮，后台任务执行期间提供停止入口
 func (a *app) toolbar() {
 	ui.Row().Style(s.Height(52), d.Fixed, s.Gap(8), s.MarginBottom(12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(d.Line)).Children(func() {
 		tabs := ui.TabsBase(&a.tab)
@@ -168,6 +175,7 @@ func (a *app) toolbar() {
 	})
 }
 
+// sidebar 列出工作区并区分正在查看与已启用的工作区，同时汇总运行中的服务数量
 func (a *app) sidebar() {
 	ui.Column().Style(s.Width(sidebarWidth), s.Background(paper), s.Padding(28, 16, 16), d.Fixed, s.Gap(12), s.BorderWidth(0, 1, 0, 0), s.BorderColor(d.Line)).Children(func() {
 		ui.Row().Style(s.Padding(0, 4, 0, 8)).Children(func() {
@@ -242,6 +250,8 @@ func (a *app) sidebar() {
 		})
 	})
 }
+
+// heading 展示所选工作区的项目目录、使用时间和接续笔记，根据启用状态提供进入或切换操作
 func (a *app) heading(l *library, w workspace) {
 	editNote := func() { a.open("note") }
 	ui.Row().Style(s.Gap(12), d.Fixed, s.MarginBottom(12)).Children(func() {
@@ -292,6 +302,8 @@ func (a *app) heading(l *library, w workspace) {
 		})
 	}
 }
+
+// resourceIcon 按资源类型选择图标与配色，方便区分本地文件、终端、网页和应用
 func resourceIcon(kind as.Kind) {
 	switch kind {
 	case as.Directory:
@@ -307,6 +319,7 @@ func resourceIcon(kind as.Kind) {
 	}
 }
 
+// resources 展示现场资源及跟踪状态，工作区尚无资源时提供导入和项目设置入口
 func (a *app) resources(w workspace) {
 	if len(w.Items) == 0 {
 		ui.Column().Style(d.Flex, s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.PaddingBottom(40)).Children(func() {
@@ -354,6 +367,7 @@ func (a *app) resources(w workspace) {
 	})
 }
 
+// removeItem 从工作区移除单个资源引用并保存上一份列表，保留磁盘上的原件
 func (a *app) removeItem(index int) {
 	l := a.book.Peek().clone()
 	i := a.selected.Peek()
@@ -363,6 +377,7 @@ func (a *app) removeItem(index int) {
 		a.finish([]as.Report{{Name: "移除资源", Status: as.Failed, Detail: err.Error()}})
 		return
 	}
+	// 撤销只适用于刚保存的这份工作区数据，避免旧提示回退用户后续的编辑
 	saved := a.book.Peek()
 	ui.Current().AddToast(ui.Toast{ID: "deskfold", Title: "已从工作区移除", Action: "撤销", OnAction: func() {
 		if a.book.Peek() == saved && a.selected.Peek() == i && a.dialog.Peek() == nil && a.cancel == nil {
@@ -370,6 +385,8 @@ func (a *app) removeItem(index int) {
 		}
 	}})
 }
+
+// rollback 交换当前和上一份资源列表并保存，仅恢复记录，不启动应用或服务
 func (a *app) rollback() {
 	l := a.book.Peek().clone()
 	w := &l.Work[a.selected.Peek()]
@@ -378,6 +395,8 @@ func (a *app) rollback() {
 		a.finish([]as.Report{{Name: "恢复现场记录", Status: as.Failed, Detail: err.Error()}})
 	}
 }
+
+// logs 展示最近一次批量操作的逐项结果和说明，按结果状态区分需检查的项目
 func (a *app) logs() {
 	rows := a.report.Get()
 	if len(rows) == 0 {
@@ -408,6 +427,8 @@ func (a *app) logs() {
 		}
 	})
 }
+
+// processes 展示工作区关联服务的运行状态、依赖和共享关系，按就绪状态提供启停、日志及端口入口
 func (a *app) processes(l *library, w workspace) {
 	if len(w.Services) == 0 {
 		ui.Column().Style(d.Flex, s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.PaddingBottom(40)).Children(func() {

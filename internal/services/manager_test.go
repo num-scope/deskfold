@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// The helper listens on loopback only. It exercises real process ownership
-// and non-destructive conflict handling without launching user scripts.
+// TestListener 在指定测试端口启动只监听回环地址的辅助进程，常规运行未指定端口时直接返回
 func TestListener(t *testing.T) {
 	p := os.Getenv("DESKFOLD_TEST_PORT")
 	if p == "" {
@@ -34,6 +33,7 @@ func TestListener(t *testing.T) {
 	}
 }
 
+// TestManagedGroup 验证端口冲突不会接管外部进程，受管服务可以采样，并在解除共享后正常休眠
 func TestManagedGroup(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -77,6 +77,7 @@ func TestManagedGroup(t *testing.T) {
 	}
 }
 
+// TestOrdering 验证前置依赖优先、重复目标去重和循环依赖拒绝逻辑
 func TestOrdering(t *testing.T) {
 	c := Catalog{"app": {After: "service"}, "service": {After: "db"}, "db": {}}
 	order, err := c.Order([]string{"app", "db"})

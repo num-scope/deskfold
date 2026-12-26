@@ -15,14 +15,18 @@ import (
 	svc "github.com/num-scope/deskfold/internal/services"
 )
 
+// testDesktop 用预设条目模拟窗口采集和恢复，避免测试触及用户的实际桌面
 type testDesktop struct{ live []as.Entry }
 
+// Capture 仅在请求采集通用窗口时返回测试预先设置的现场
 func (m testDesktop) Capture(ctx context.Context, sc as.Scope) ([]as.Entry, []as.Report) {
 	if !sc.Windows {
 		return nil, nil
 	}
 	return m.live, nil
 }
+
+// Restore 复制待恢复条目并生成复用报告，省去启动外部应用的副作用
 func (m testDesktop) Restore(ctx context.Context, items []as.Entry) ([]as.Entry, []as.Report) {
 	out := make([]as.Report, len(items))
 	for i, item := range items {
@@ -31,8 +35,7 @@ func (m testDesktop) Restore(ctx context.Context, items []as.Entry) ([]as.Entry,
 	return slices.Clone(items), out
 }
 
-// Switch a real, disposable foreground process between workspaces. The desktop
-// adapter is isolated, so tests never read the user's documents or control apps.
+// TestWorkspaceRoundTrip 通过真实的临时前台进程验证工作区切换时的休眠与重启，并检查项目文档范围、持久化和撤销操作
 func TestWorkspaceRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	doc := func(dir, name string) as.Entry {
@@ -148,6 +151,7 @@ func TestWorkspaceRoundTrip(t *testing.T) {
 	}
 }
 
+// TestProjectDiscoveryAndPermissions 验证自动识别只生成服务建议，自动启动也不会代替用户启动设为手动的前置服务
 func TestProjectDiscoveryAndPermissions(t *testing.T) {
 	root := t.TempDir()
 	data := []byte(`{"packageManager":"pnpm@9","scripts":{"dev":"echo placeholder","start":"echo start"}}`)

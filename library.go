@@ -18,12 +18,14 @@ import (
 	svc "github.com/num-scope/deskfold/internal/services"
 )
 
+// key 生成与路径和名称无关的随机标识，供工作区和服务在改名后继续被引用
 func key() string {
 	var b [12]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
+// workspace 记录一组可恢复资源、服务引用、项目目录和接续笔记，Previous 保留上一份资源列表
 type workspace struct {
 	ID, Name, Note, Project string
 	TrackProject            bool
@@ -33,26 +35,35 @@ type workspace struct {
 	Previous                []as.Entry
 }
 
+// trackedProject 仅在用户启用项目文档跟踪后提供项目目录，否则返回空路径
 func (w *workspace) trackedProject() string {
 	if w.TrackProject {
 		return w.Project
 	}
 	return ""
 }
+
+// snapshot 保留当前条目列表供回退，再用传入的列表替换当前现场
 func (w *workspace) snapshot(items []as.Entry) {
 	w.Previous = append([]as.Entry{}, w.Items...)
 	w.Items = items
 }
 
+// library 保存所有工作区和共享的服务配置，Active 标识实际启用的工作区
 type library struct {
 	Active  string
 	Work    []workspace
 	Catalog svc.Catalog
 }
 
+// find 按工作区标识查找列表下标，找不到时返回 -1
 func (l library) find(id string) int {
 	return slices.IndexFunc(l.Work, func(w workspace) bool { return w.ID == id })
 }
+
+// clone 复制工作区、当前条目列表、服务引用和服务目录，供编辑或后台任务使用
+//
+// 历史快照和条目内的标签页等嵌套切片仍共享底层数据，修改前需另行复制
 func (l library) clone() library {
 	b := library{Active: l.Active, Work: slices.Clone(l.Work), Catalog: maps.Clone(l.Catalog)}
 	for i, w := range b.Work {
@@ -61,6 +72,8 @@ func (l library) clone() library {
 	}
 	return b
 }
+
+// references 统计每个服务被工作区关联的次数，供休眠和解除关联时判断是否共享
 func (l library) references() map[string]int {
 	n := map[string]int{}
 	for _, w := range l.Work {
@@ -70,6 +83,8 @@ func (l library) references() map[string]int {
 	}
 	return n
 }
+
+// check 校验工作区和服务标识、字段限制及依赖关系，确保每个工作区已关联所需的前置服务
 func (l library) check() error {
 	if len(l.Work) == 0 || l.Catalog == nil {
 		return errors.New("工作区索引不完整")
@@ -109,6 +124,8 @@ func (l library) check() error {
 	}
 	return nil
 }
+
+// readLibrary 读取并校验不超过 16 MiB 的工作区文件，仅在文件不存在时返回新的默认工作区
 func readLibrary(file string) (library, error) {
 	var l library
 	data, err := d.Read(file, 16<<20)
@@ -124,6 +141,8 @@ func readLibrary(file string) (library, error) {
 	}
 	return l, l.check()
 }
+
+// save 校验并编码工作区数据，在大小限制内用临时文件替换原索引
 func (l library) save(file string) error {
 	if err := l.check(); err != nil {
 		return err
@@ -138,6 +157,7 @@ func (l library) save(file string) error {
 	return d.Atomic(file, data)
 }
 
+// entryFor 将本地路径规范化为绝对路径并按平台规则分类，拒绝将已识别的脚本或可执行文件作为普通文档添加
 func entryFor(path string) (as.Entry, error) {
 	full, err := filepath.Abs(path)
 	if err != nil {
@@ -166,6 +186,7 @@ func entryFor(path string) (as.Entry, error) {
 	return item, item.Validate()
 }
 
+// detach 解除工作区与指定服务的关联，拒绝移除仍被依赖的服务，最后一个引用消失时清理配置
 func (l *library) detach(i int, id string) error {
 	for _, v := range l.Work[i].Services {
 		if l.Catalog[v].After == id {

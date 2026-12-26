@@ -1,3 +1,4 @@
+// Package main 实现 Deskfold 桌面应用，协调工作区切换、现场恢复和本地服务的启停
 package main
 
 import (
@@ -18,6 +19,7 @@ import (
 	svc "github.com/num-scope/deskfold/internal/services"
 )
 
+// modal 携带弹窗类型及其上下文，采集结果与诊断信息在用户确认前保留在弹窗中
 type modal struct {
 	kind, id   string
 	entry      int
@@ -26,6 +28,7 @@ type modal struct {
 	logs       []as.Report
 }
 
+// app 连接界面、工作区数据、平台适配器和当前实例管理的服务
 type app struct {
 	win           *mygo.Window
 	file          string
@@ -40,6 +43,7 @@ type app struct {
 	cancel        context.CancelFunc
 }
 
+// start 加载本地工作区并选中上次启用的工作区，启动时不会自动恢复资源或运行服务
 func start(file string) (*app, error) {
 	l, err := readLibrary(file)
 	if err != nil {
@@ -51,6 +55,7 @@ func start(file string) (*app, error) {
 	return a, nil
 }
 
+// main 启动单实例窗口，关闭时先处理未完成的任务和仍在运行的服务
 func main() {
 	mygo.App.SetName("Deskfold")
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -86,11 +91,14 @@ func main() {
 	}
 }
 
+// pick 在侧栏选中指定工作区并切回工作现场页，保留当前运行中的工作区
 func (a *app) pick(i int) {
 	ui.Current().CloseToast("deskfold")
 	a.selected.Set(i)
 	a.tab.Set(0)
 }
+
+// jump 检查目标索引和界面状态，再选中工作区并执行切换
 func (a *app) jump(i int) {
 	if a.cancel != nil || a.dialog.Peek() != nil || i < 0 || i >= len(a.book.Peek().Work) {
 		return
@@ -98,21 +106,33 @@ func (a *app) jump(i int) {
 	a.pick(i)
 	a.enter()
 }
+
+// here 取得侧栏当前选中的工作区，供事件回调读取而不订阅后续更新
 func (a *app) here() workspace { return a.book.Peek().Work[a.selected.Peek()] }
+
+// open 在没有后台任务运行时打开指定类型的弹窗
 func (a *app) open(kind string) {
 	if a.busy.Peek() == "" {
 		a.dialog.Set(&modal{kind: kind})
 	}
 }
-func (a *app) close()       { a.dialog.Set(nil) }
+
+// close 清除当前弹窗状态，关闭弹窗并释放其临时视图
+func (a *app) close() { a.dialog.Set(nil) }
+
+// locked 订阅任务状态，供界面在执行操作时禁用冲突的控件
 func (a *app) locked() bool { return a.busy.Get() != "" }
 
+// notify 显示非空操作提示，连续触发时用新消息替换上一条
 func notify(text string) {
 	if text != "" {
 		ui.Current().AddToast(ui.Toast{ID: "deskfold", Title: text, Timeout: 2400 * time.Millisecond})
 	}
 }
 
+// save 先保存工作区数据，再清理失去关联的服务记录并更新视图
+//
+// 写入失败时保留原有界面和编辑内容，方便用户修正后重试
 func (a *app) save(l library, idx int, note string) error {
 	if a.cancel != nil {
 		return fmt.Errorf("当前操作尚未完成")
@@ -139,6 +159,8 @@ func (a *app) save(l library, idx int, note string) error {
 	notify(note)
 	return nil
 }
+
+// addEntries 合并当前工作区的资源并保留上一次列表，保存成功后切回工作现场页
 func (a *app) addEntries(entries ...as.Entry) error {
 	if a.cancel != nil {
 		return fmt.Errorf("当前操作尚未完成")
@@ -153,6 +175,7 @@ func (a *app) addEntries(entries ...as.Entry) error {
 	return nil
 }
 
+// addPaths 逐项检查选取或拖入的路径，统一保存有效项并单独报告无法添加的路径
 func (a *app) addPaths(paths []string) {
 	if a.cancel != nil || a.dialog.Peek() != nil {
 		return
@@ -176,11 +199,14 @@ func (a *app) addPaths(paths []string) {
 		a.finish(failed)
 	}
 }
+
+// pickFiles 调用系统选择器批量选取文件或文件夹，将结果交给与拖放相同的处理流程
 func (a *app) pickFiles(folder bool) {
 	a.close()
 	d.Choose(a.win, mygo.OpenDialogOptions{Title: "添加现场资源", Directory: folder, Multiple: true}, a.addPaths)
 }
 
+// bindProject 为发起选择的工作区绑定项目目录，选择器返回时若工作区已切换则丢弃结果
 func (a *app) bindProject() {
 	id := a.here().ID
 	d.Choose(a.win, mygo.OpenDialogOptions{Title: "选择项目目录", Directory: true}, func(paths []string) {
@@ -194,6 +220,7 @@ func (a *app) bindProject() {
 	})
 }
 
+// finish 发布操作报告与最新服务状态，遇到失败、部分完成或取消时切到操作记录页
 func (a *app) finish(rows []as.Report) {
 	a.report.Set(rows)
 	a.metrics.Set(a.procs.All())
@@ -213,6 +240,7 @@ func (a *app) finish(rows []as.Report) {
 	}
 }
 
+// saveResults 保存后台任务产生的工作区快照，将写入错误追加到同一份操作报告
 func (a *app) saveResults(l library, i int, rows []as.Report) {
 	if err := a.save(l, i, ""); err != nil {
 		rows = append(rows, as.Report{Name: "保存工作区", Status: as.Failed, Detail: err.Error()})
@@ -220,7 +248,9 @@ func (a *app) saveResults(l library, i int, rows []as.Report) {
 	a.finish(rows)
 }
 
-// Jobs take private snapshots and publish their result once on the UI thread.
+// begin 串行调度可取消的后台任务，run 在后台执行并返回一个在 UI 线程调用的收尾函数
+//
+// 取消后仍执行收尾函数，由任务决定如何保留已完成的操作
 func (a *app) begin(label string, run func(context.Context) func()) {
 	if a.cancel != nil {
 		return
@@ -236,6 +266,7 @@ func (a *app) begin(label string, run func(context.Context) func()) {
 		c.Post(func() {
 			stopped := ctx.Err() != nil
 			defer cancel()
+			// 先解除任务锁，收尾函数才能通过 save 发布结果
 			a.cancel = nil
 			a.busy.Set("")
 			done()
@@ -246,11 +277,13 @@ func (a *app) begin(label string, run func(context.Context) func()) {
 	}()
 }
 
+// canCapture 判断当前平台后端是否实现窗口采集接口，不检查具体应用的系统授权
 func (a *app) canCapture() bool {
 	_, ok := a.backend.(as.Capturer)
 	return ok
 }
 
+// capture 按用户选择的范围采集窗口，任务未取消时打开候选列表等待用户确认
 func (a *app) capture(sc as.Scope) {
 	source, ok := a.backend.(as.Capturer)
 	if !ok {
@@ -267,6 +300,7 @@ func (a *app) capture(sc as.Scope) {
 	})
 }
 
+// refresh 更新当前工作区允许跟踪的窗口和项目文档，保存可回退的上一份现场
 func (a *app) refresh() {
 	l := a.book.Peek().clone()
 	i := a.selected.Peek()
@@ -286,6 +320,9 @@ func (a *app) refresh() {
 	})
 }
 
+// enter 切换到侧栏选中的工作区，先保存旧现场并休眠可停服务，再启动目标服务和恢复资源
+//
+// 切换可以部分完成，只有目标现场满足启用条件且未取消时才记录为当前工作区
 func (a *app) enter() {
 	if a.cancel != nil || a.dialog.Peek() != nil {
 		return
@@ -310,6 +347,7 @@ func (a *app) enter() {
 				old.snapshot(current)
 				rows = append(rows, log...)
 			}
+			// 先确保持久化成功，再停止旧工作区的服务，避免因保存失败丢失可恢复的现场
 			if err := l.save(a.file); err != nil {
 				return func() {
 					a.finish([]as.Report{{Name: "未切换工作区", Status: as.Failed, Detail: "保存失败：" + err.Error()}})
@@ -329,7 +367,7 @@ func (a *app) enter() {
 			items, result := a.backend.Restore(ctx, w.Items)
 			w.Items = items
 			rows = append(rows, result...)
-			// A failed launch alone does not make the target the current workspace.
+			// 只看目标工作区的报告，避免把旧工作区的成功记录误算成恢复成功
 			restored := len(rows) == targetStart || w.Note != "" || slices.ContainsFunc(rows[targetStart:], func(row as.Report) bool {
 				return row.Status == as.Opened || row.Status == as.Restored || row.Status == as.Reused || row.Status == as.Partial && len(w.Items) > 0
 			})
@@ -350,6 +388,8 @@ func (a *app) enter() {
 		return func() { a.saveResults(l, i, rows) }
 	})
 }
+
+// reopen 只恢复选中的一个条目，并将平台返回的最新窗口标识写回原位置
 func (a *app) reopen(index int) {
 	l := a.book.Peek().clone()
 	i := a.selected.Peek()
@@ -363,6 +403,8 @@ func (a *app) reopen(index int) {
 		return func() { a.saveResults(l, i, reports) }
 	})
 }
+
+// manage 按指定模式管理服务，退出时尝试停止全部关联服务，确认没有受管进程后才退出
 func (a *app) manage(mode string, ids []string) {
 	l := a.book.Peek()
 	ids = slices.Clone(ids)
@@ -394,6 +436,8 @@ func (a *app) manage(mode string, ids []string) {
 		}
 	})
 }
+
+// poll 按需在后台采集受管进程的资源用量，上一轮结果返回后再安排下一轮采样
 func (a *app) poll() {
 	c := ui.Current()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -426,6 +470,10 @@ func (a *app) poll() {
 	c.After(time.Second, next)
 	ui.OnCleanup(cancel)
 }
+
+// remove 解除工作区的服务关联，id 为空时移除整个工作区
+//
+// 删除最后一个引用前必须停止对应服务，其他工作区仍在引用的服务继续保留
 func (a *app) remove(work int, id string) error {
 	l := a.book.Peek().clone()
 	count := l.references()
@@ -458,6 +506,7 @@ func (a *app) remove(work int, id string) error {
 	return a.save(l, work, "已移除")
 }
 
+// storeWorkspace 新建或更新工作区，校验名称唯一性，并将新绑定的项目目录合并到资源列表
 func (a *app) storeWorkspace(name, note, project string, create, track bool) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -492,6 +541,7 @@ func (a *app) storeWorkspace(name, note, project string, create, track bool) err
 	return a.save(l, i, "已保存工作区")
 }
 
+// openServiceURL 通过平台的链接恢复流程打开服务地址，将结果写入操作记录
 func (a *app) openServiceURL(url string) {
 	a.begin("正在打开本地网址", func(ctx context.Context) func() {
 		_, rows := a.backend.Restore(ctx, []as.Entry{{Kind: as.Link, Name: url, Target: url}})

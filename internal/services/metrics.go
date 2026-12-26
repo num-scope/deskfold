@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Sample only counts processes belonging to a group started by this manager.
+// Sample 采集受管进程组的内存、CPU 和监听端口，并重新确认待检查服务是否已就绪或退出
 func (m *Manager) Sample() map[string]Status {
 	states := map[string]Status{}
 	owned := map[int]*processGroup{}
@@ -36,6 +36,7 @@ func (m *Manager) Sample() map[string]Status {
 			m.mu.Lock()
 			if p := m.owned[id]; p != nil {
 				p.mu.Lock()
+				// 系统采样期间已释放管理器锁，写回前需确认服务没有重启或切换状态
 				if p.status.PID == pid && p.status.State == Pending {
 					if !p.group.alive(pid) {
 						p.status = Status{State: Stopped}

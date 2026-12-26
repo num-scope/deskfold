@@ -2,23 +2,31 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import "window.h"
 
+// readAX 读取辅助功能属性并将返回值交给 ARC 管理，读取失败时返回 nil
 static id readAX(AXUIElementRef el, CFStringRef key){
  CFTypeRef value=NULL;
  if(AXUIElementCopyAttributeValue(el,key,&value)!=kAXErrorSuccess)return nil;
  return CFBridgingRelease(value);
 }
+
+// stringAX 将字符串或 URL 属性统一转换为文本，其他类型返回空字符串
 static NSString *stringAX(AXUIElementRef w,CFStringRef key){
  id s=readAX(w,key);
  if([s isKindOfClass:[NSURL class]])return [s absoluteString];
  return [s isKindOfClass:[NSString class]]?s:@"";
 }
+
+// fileAX 从窗口文档属性中提取本地文件路径，仅接受文件 URL 或绝对路径
 static NSString *fileAX(AXUIElementRef w){
  NSString *s=stringAX(w,kAXDocumentAttribute);
  NSURL *u=[NSURL URLWithString:s];
  if(u.isFileURL)return u.path;
  return s.isAbsolutePath?s:@"";
 }
+
+// titleAX 读取窗口标题，供没有文档路径的窗口在恢复时匹配
 static NSString *titleAX(AXUIElementRef w){return stringAX(w,kAXTitleAttribute);}
+// frameAX 从辅助功能属性读取窗口位置和尺寸，属性缺失时保留零值
 static CGRect frameAX(AXUIElementRef w){
  CGPoint p=CGPointZero;
  CGSize z=CGSizeZero;
@@ -29,6 +37,8 @@ static CGRect frameAX(AXUIElementRef w){
  }
  return (CGRect){p,z};
 }
+
+// appWindows 限时查询指定应用的窗口，无法读取窗口列表时返回空数组
 static NSArray *appWindows(NSRunningApplication *app){
  AXUIElementRef element=AXUIElementCreateApplication(app.processIdentifier);
  if(!element)return @[];
@@ -38,7 +48,10 @@ static NSArray *appWindows(NSRunningApplication *app){
  return [list isKindOfClass:NSArray.class]?list:@[];
 }
 
+
+// df_access 查询当前进程的辅助功能授权状态，不主动发起授权
 int df_access(void){return AXIsProcessTrusted();}
+// df_running 按应用标识查找首个运行实例，未找到时返回 0
 int df_running(const char *identifier){
  @autoreleasepool {
   NSString *ident=[NSString stringWithUTF8String:identifier];
@@ -46,6 +59,8 @@ int df_running(const char *identifier){
  }
 }
 
+
+// df_windows 按筛选范围采集标准窗口，缺少权限或无法采集窗口时保留应用级记录
 char *df_windows(const char *bundles){
  @autoreleasepool {
  @try{
@@ -60,6 +75,7 @@ char *df_windows(const char *bundles){
    NSString *name=app.localizedName?:application.lastPathComponent;
    BOOL added=NO;
    BOOL browser=[identifier isEqualToString:@"com.google.Chrome"]||[identifier isEqualToString:@"com.apple.Safari"];
+   // 浏览器标签由单独的自动化接口读取，通用采集只记录浏览器应用
    if(trusted && !browser){
     for(id obj in appWindows(app)){
      AXUIElementRef win=(__bridge AXUIElementRef)obj;
@@ -89,8 +105,8 @@ char *df_windows(const char *bundles){
  }
 }
 
-// Keep the saved position on the original display, or move it to the
-// main display if the monitor was disconnected.
+
+// reachable 选择与原窗口重叠面积最大的在线屏幕，均不重叠时回到主屏并限制窗口边界
 static CGRect reachable(CGRect f){
  CGDirectDisplayID ids[32];uint32_t count=0;
  CGGetActiveDisplayList(32,ids,&count);
@@ -108,6 +124,8 @@ static CGRect reachable(CGRect f){
  return f;
 }
 
+
+// df_arrange 按文档路径或标题匹配窗口，取消最小化、恢复布局并回读实际位置
 int df_arrange(const char *identifier,const char *title,const char *document,int x,int y,int w,int h){
  @autoreleasepool {
  @try{
@@ -130,6 +148,7 @@ int df_arrange(const char *identifier,const char *title,const char *document,int
      AXValueRef size=AXValueCreate(kAXValueCGSizeType,&desired.size);
      AXValueRef pos=AXValueCreate(kAXValueCGPointType,&desired.origin);
      AXUIElementSetAttributeValue(win,kAXPositionAttribute,pos);
+     // 部分应用在调整尺寸时会移动窗口，设置尺寸后需再次写入目标位置
      AXUIElementSetAttributeValue(win,kAXSizeAttribute,size);
      AXUIElementSetAttributeValue(win,kAXPositionAttribute,pos);
      CFRelease(size);CFRelease(pos);

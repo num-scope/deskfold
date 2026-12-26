@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// Discover only reads named manifests at the project root and at one
-// level of common project folders. Suggestions are never executed here.
+// Discover 检查项目根目录及常见一级子目录中的已知清单，生成待确认的前台启动命令
+//
+// 发现阶段仅读取文件信息和配置，命令是否执行由用户后续操作决定
 func Discover(root string) []Spec {
 	var out []Spec
 	for _, rel := range []string{".", "web", "api", "frontend", "backend", "client", "server", "app"} {
@@ -31,6 +32,7 @@ func Discover(root string) []Spec {
 			if info != nil && info.Size() < 1<<20 {
 				data, e := os.ReadFile(filepath.Join(path, "package.json"))
 				if e == nil && json.Unmarshal(data, &pkg) == nil {
+					// 优先采用清单中的已知包管理器，其余情况按锁文件推断，避免把任意配置文本拼入命令
 					manager, _, _ := strings.Cut(pkg.PackageManager, "@")
 					if !slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, manager) {
 						switch {

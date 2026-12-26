@@ -16,6 +16,7 @@ import (
 	svc "github.com/num-scope/deskfold/internal/services"
 )
 
+// serviceIDs 按服务名称对服务编号排序，重名时按编号稳定区分，避免列表顺序随映射遍历变化
 func serviceIDs(book *library) []string {
 	return slices.SortedFunc(maps.Keys(book.Catalog), func(a, b string) int {
 		if n := cmp.Compare(book.Catalog[a].Name, book.Catalog[b].Name); n != 0 {
@@ -24,6 +25,8 @@ func serviceIDs(book *library) []string {
 		return cmp.Compare(a, b)
 	})
 }
+
+// servicePicker 异步查找项目启动命令并列出可关联的已有服务，复用已有服务时同时关联其前置依赖
 func (a *app) servicePicker(root string) {
 	w := a.here()
 	book := a.book.Peek()
@@ -57,6 +60,7 @@ func (a *app) servicePicker(root string) {
 			c := ui.Current()
 			go func() {
 				options := svc.Discover(root)
+				// nil 留给加载状态，识别完成但没有建议时用空切片表示
 				if options == nil {
 					options = []svc.Spec{}
 				}
@@ -107,6 +111,7 @@ func (a *app) servicePicker(root string) {
 	formError(msg)
 }
 
+// optionRow 显示服务名称、命令和自动启动标记，将检查或关联操作交给调用方
 func optionRow(spec svc.Spec, verb string, fn func()) {
 	ui.Row().Style(d.Surface, d.Fixed, s.Gap(12), s.Padding(12)).Children(func() {
 		tileIcon(prompt, lavender, purple)
@@ -122,6 +127,7 @@ func optionRow(spec svc.Spec, verb string, fn func()) {
 	})
 }
 
+// storeService 校验并保存服务配置，禁止编辑运行中的服务，拒绝重复添加同一目录下的相同命令
 func (a *app) storeService(v svc.Spec) error {
 	l := a.book.Peek().clone()
 	i := a.selected.Peek()
@@ -159,6 +165,7 @@ func (a *app) storeService(v svc.Spec) error {
 	return a.save(l, i, "已保存服务")
 }
 
+// serviceEditor 编辑前台命令、端口、前置服务和启停策略，开启休眠时同步开启自动启动
 func (a *app) serviceEditor(v svc.Spec) {
 	book := a.book.Peek()
 	name, dir, command := ui.NewSignal(v.Name), ui.NewSignal(v.Dir), ui.NewSignal(v.Command)
@@ -255,6 +262,7 @@ func (a *app) serviceEditor(v svc.Spec) {
 	})
 }
 
+// allServices 按服务汇总所有关联工作区和实时运行状态，允许用户跨工作区管理同一服务
 func (a *app) allServices() {
 	book := a.book.Peek()
 	ui.Text("全部服务").Style(d.Title)
@@ -301,6 +309,7 @@ func (a *app) allServices() {
 	ui.Row().Children(func() { ui.Spacer(); d.Action("关闭", nil, false, a.close) })
 }
 
+// serviceLog 展示命令和最近的进程输出，手动刷新日志快照，复制时以当前显示内容为准
 func (a *app) serviceLog(id string) {
 	v := a.book.Peek().Catalog[id]
 	ui.Column().Style(s.Gap(6)).Children(func() {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 )
 
+// automationSettings 分别展示辅助功能和自动化的用途，以及对应的系统设置入口
 func (a *app) automationSettings() {
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		a.permissionStatus()
@@ -25,9 +26,12 @@ func (a *app) automationSettings() {
 	d.Rule()
 }
 
+// settings 异步打开指定的 macOS 隐私设置面板，授权操作由用户在系统设置中完成
 func (a *app) settings(kind string) {
 	go exec.Command("/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_"+kind).Run()
 }
+
+// permissionStatus 显示当前辅助功能授权状态，以及缺少权限时仍能采集的内容
 func (a *app) permissionStatus() {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		ui.Text("辅助功能").Style(d.Strong)
@@ -40,6 +44,8 @@ func (a *app) permissionStatus() {
 		d.Action("系统设置", nil, false, func() { a.settings("Accessibility") }).Label("打开辅助功能设置")
 	})
 }
+
+// captureDialog 让用户选择采集来源并在读取浏览器前提示隐私风险，确认后只生成预览
 func (a *app) captureDialog() {
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Text("采集窗口").Style(d.Title)

@@ -1,4 +1,4 @@
-// Package desktop holds small file and display utilities for this application.
+// Package desktop 提供 Deskfold 的本地文件读写、系统对话框和通用界面控件
 package desktop
 
 import (
@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Support 在当前用户的系统配置目录下创建并返回指定应用的 NumScope 数据目录
 func Support(name string) (string, error) {
 	root, err := os.UserConfigDir()
 	if err != nil {
@@ -22,7 +23,7 @@ func Support(name string) (string, error) {
 	return dir, os.MkdirAll(dir, 0700)
 }
 
-// Atomic writes next to the destination so an interrupted save leaves the old copy intact.
+// Atomic 在目标文件旁写入并同步临时文件，成功关闭后再重命名，避免写入中断留下半份数据
 func Atomic(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".numscope-*")
 	if err != nil {
@@ -42,6 +43,7 @@ func Atomic(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
+// Save 将值编码成带缩进和末尾换行的 JSON，再通过 Atomic 保存到指定路径
 func Save(path string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -50,6 +52,7 @@ func Save(path string, value any) error {
 	return Atomic(path, append(data, '\n'))
 }
 
+// Read 读取不超过 maxBytes 字节的文件，多读一个字节以区分刚好达到上限和超限
 func Read(path string, maxBytes int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -63,6 +66,7 @@ func Read(path string, maxBytes int64) ([]byte, error) {
 	return b, err
 }
 
+// Choose 异步打开系统选择器，仅在用户选定路径后才在 UI 线程调用 use
 func Choose(win *mygo.Window, options mygo.OpenDialogOptions, use func([]string)) {
 	c := ui.Current()
 	options.Parent = win
@@ -78,6 +82,7 @@ func Choose(win *mygo.Window, options mygo.OpenDialogOptions, use func([]string)
 	}()
 }
 
+// Export 异步选择保存位置并写入数据，成功后在 UI 线程调用 done，取消选择时直接返回
 func Export(win *mygo.Window, title, filename string, data []byte, done func(string)) {
 	c := ui.Current()
 	go func() {

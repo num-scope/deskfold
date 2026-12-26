@@ -1,4 +1,4 @@
-// Package services owns only process groups created by this instance.
+// Package services 管理 Deskfold 当前实例启动的本地服务，按依赖关系协调启停并采集受管进程的状态
 package services
 
 import (
@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+// Spec 定义服务命令、工作目录和启停策略，After 指向前置服务，Port 为零时跳过端口等待
 type Spec struct {
 	ID, Name, Dir, Command string
 	Port                   int
@@ -20,6 +21,7 @@ type Spec struct {
 	Auto, Sleep            bool
 }
 
+// Validate 检查服务标识、单行命令、端口范围及工作目录，依赖关系由 Catalog.Order 校验
 func (s Spec) Validate() error {
 	if s.ID == "" || strings.TrimSpace(s.Name) == "" || strings.TrimSpace(s.Command) == "" {
 		return errors.New("请填写名称和启动命令")
@@ -40,6 +42,7 @@ func (s Spec) Validate() error {
 	return nil
 }
 
+// State 标识服务所处的生命周期阶段，Pending 表示仍需核查进程或端口状态
 type State string
 
 const (
@@ -52,6 +55,7 @@ const (
 	Pending  State = "待检查"
 )
 
+// Status 汇总服务状态、进程组标识、监听端口和采样结果，RSS 以 KiB 计，CPU 以百分比计
 type Status struct {
 	State   State
 	PID     int
@@ -61,8 +65,10 @@ type Status struct {
 	Message string
 }
 
+// Live 判断管理器是否仍持有该进程组，返回 true 时服务可能仍在启动或等待检查
 func (s Status) Live() bool { return s.PID > 0 }
 
+// process 保存单次启动的进程组、状态和输出，mu 保护并发读写，done 在启动命令返回后关闭
 type process struct {
 	group   processGroup
 	mu      sync.Mutex
@@ -72,15 +78,20 @@ type process struct {
 	done    chan struct{}
 	log     []byte
 }
+
+// Manager 按服务编号保存本实例创建的进程记录，管理器锁保护映射，进程锁保护各自状态
 type Manager struct {
 	mu    sync.Mutex
 	owned map[string]*process
 }
 
+// New 创建一个没有受管进程的服务管理器
 func New() *Manager { return &Manager{owned: map[string]*process{}} }
 
+// maxLog 限定每个服务保留的最近输出字节数，避免长时间运行耗尽内存
 const maxLog = 96 * 1024
 
+// Write 接收标准输出和标准错误，超出容量时丢弃最早的字节并报告本次输入已全部接收
 func (p *process) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -98,6 +109,7 @@ func (p *process) Write(b []byte) (int, error) {
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")
 
+// Logs 读取指定服务的最近输出，去除常见 ANSI 控制序列并替换截断造成的无效 UTF-8 字节
 func (m *Manager) Logs(id string) string {
 	m.mu.Lock()
 	p := m.owned[id]
@@ -110,7 +122,11 @@ func (m *Manager) Logs(id string) string {
 	p.mu.Unlock()
 	return strings.ToValidUTF8(ansi.ReplaceAllString(raw, ""), "�")
 }
+
+// snapshot 在进程锁内复制状态，调用方应将其中的端口切片视为只读数据
 func (p *process) snapshot() Status { p.mu.Lock(); defer p.mu.Unlock(); return p.status }
+
+// Status 查询单个服务的当前状态，尚无受管记录时返回 Idle
 func (m *Manager) Status(id string) Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -119,6 +135,8 @@ func (m *Manager) Status(id string) Status {
 	}
 	return Status{State: Idle}
 }
+
+// All 按服务编号收集所有已登记进程的状态快照，包括已停止但仍保留日志的服务
 func (m *Manager) All() map[string]Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -128,6 +146,8 @@ func (m *Manager) All() map[string]Status {
 	}
 	return states
 }
+
+// Live 检查当前管理器是否仍持有任何运行中的进程组，用于决定退出前是否需要处理服务
 func (m *Manager) Live() bool {
 	for _, s := range m.All() {
 		if s.Live() {
@@ -137,6 +157,9 @@ func (m *Manager) Live() bool {
 	return false
 }
 
+// Start 校验服务并检查端口冲突，创建独立进程组后等待就绪，已就绪的同编号服务直接复用
+//
+// 等待被取消或超时时可能仍有受管进程，调用方应检查状态后决定是否停止
 func (m *Manager) Start(ctx context.Context, spec Spec) error {
 	if err := spec.Validate(); err != nil {
 		return err
@@ -186,8 +209,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) error {
 			p.status.State = Fault
 			p.status.Message = err.Error()
 		}
-		// A foreground launcher can exit before its children. Retain ownership
-		// of that group while any processes are still present.
+		// 启动命令可能早于子进程退出，组内仍有成员时保留进程组标识，便于后续检查和停止
 		if p.group.alive(pid) {
 			p.status = Status{PID: pid, State: Pending, Message: "主进程已退出，进程组仍有子进程"}
 		}
@@ -195,6 +217,10 @@ func (m *Manager) Start(ctx context.Context, spec Spec) error {
 	}()
 	return p.waitReady(ctx, spec.Port)
 }
+
+// waitReady 等待进程稳定运行，配置端口时只接受本组进程持有的监听端口
+//
+// 等待超时或取消时将启动中的服务标为待检查，便于后续采样重新确认
 func (p *process) waitReady(ctx context.Context, port int) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -249,7 +275,7 @@ func (p *process) waitReady(ctx context.Context, port int) error {
 	}
 }
 
-// Stop addresses the original process group, never a process found by port or name.
+// Stop 向本实例启动的原进程组请求正常退出，等待超时则保留待检查状态，避免强制终止
 func (m *Manager) Stop(id string) error {
 	m.mu.Lock()
 	p := m.owned[id]
@@ -295,7 +321,7 @@ func (m *Manager) Stop(id string) error {
 	return errors.New("停止超时，未强制终止")
 }
 
-// Forget releases bounded output buffers after the last association is removed.
+// Forget 释放已停止服务的管理记录和日志缓存，仍在运行的进程组继续保留
 func (m *Manager) Forget(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

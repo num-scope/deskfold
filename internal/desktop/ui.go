@@ -22,6 +22,7 @@ var (
 	Fixed   = s.NoShrink(true)
 )
 
+// Theme 以指定强调色配置当前窗口的浅色主题和文字颜色
 func Theme(accent s.Color) {
 	t := ui.LightTheme().WithAccent(accent)
 	t.Text = Ink
@@ -30,7 +31,7 @@ func Theme(accent s.Color) {
 	ui.Current().SetTheme(t)
 }
 
-// Glyphs use a single stroke weight across buttons and menus.
+// Glyph 将 SVG 路径转换为统一线宽和端点样式的单色图标
 func Glyph(path string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="` + path + `"/></svg>`))
 }
@@ -51,6 +52,7 @@ var (
 	Arrow   = Glyph("M5 19L19 5M7 5h12v12")
 )
 
+// Action 创建带文字和可选图标的操作按钮，primary 决定是否使用强调色
 func Action(text string, ico *ui.SVG, primary bool, fn func()) ui.Element {
 	var e ui.Element
 	if primary {
@@ -73,13 +75,18 @@ func Action(text string, ico *ui.SVG, primary bool, fn func()) ui.Element {
 		ui.Text(text).Style(s.FontWeight(s.Medium), s.NoWrap(true))
 	})
 }
+
+// Tool 创建图标按钮，复用 title 作为悬停提示和辅助功能标签
 func Tool(title string, ico *ui.SVG, fn func()) ui.Element {
 	return ui.Button("").Label(title).Tooltip(title).Style(s.Width(28), s.Height(28), s.Padding(0), s.BorderWidth(0), s.Shadow(s.BoxShadow{}), s.Background(s.Transparent), s.TextColor(Muted), s.Hover(s.Background(s.Hex("#E7ECF3")), s.TextColor(Ink))).OnClick(fn).Children(func() {
 		ui.Icon(ico).Style(s.Width(16), s.Height(16))
 	})
 }
 
+// Dot 绘制直径为 size 的固定大小圆点，用于标记状态
 func Dot(c s.Color, size float32) {
 	ui.Box().Style(s.Width(size), s.Height(size), s.Background(c), s.Radius(size/2), Fixed)
 }
+
+// Rule 绘制占满容器宽度的水平分隔线，避免布局收缩时线条消失
 func Rule() { ui.Box().Style(s.Height(1), s.Background(Line), s.Width(s.Fill), Fixed) }

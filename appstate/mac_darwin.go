@@ -20,21 +20,28 @@ import (
 	"unsafe"
 )
 
+// Native 将 macOS 的采集和恢复实现暴露为当前平台的默认后端
 type Native = Mac
 
+// IsApplication 检查目标是否为扩展名为 .app 的应用目录
 func IsApplication(path string, info os.FileInfo) bool {
 	return info.IsDir() && strings.EqualFold(filepath.Ext(path), ".app")
 }
 
+// Mac 组合辅助功能接口和应用自动化接口，负责 macOS 的现场采集与恢复
 type Mac struct{}
 
+// HasAccess 查询当前进程是否拥有辅助功能权限，查询本身不会弹出授权请求
 func HasAccess() bool { return C.df_access() != 0 }
 
+// Running 返回指定应用首个运行实例的进程号，未运行时返回零
 func Running(bundle string) int {
 	p := C.CString(bundle)
 	defer C.free(unsafe.Pointer(p))
 	return int(C.df_running(p))
 }
+
+// windows 按应用标识列表读取原生窗口数据，解码为资源条目后释放桥接层分配的缓冲区
 func windows(filter []string) ([]Entry, error) {
 	p := C.CString(strings.Join(filter, "\n"))
 	defer C.free(unsafe.Pointer(p))
@@ -50,6 +57,7 @@ func windows(filter []string) ([]Entry, error) {
 	return out, nil
 }
 
+// arrange 将窗口标识、文档路径与布局交给原生层，返回匹配及布局恢复状态
 func arrange(e Entry) int {
 	if e.Bundle == "" {
 		return 0
@@ -65,6 +73,7 @@ func arrange(e Entry) int {
 	return int(C.df_arrange(a, b, c, C.int(e.Frame.X), C.int(e.Frame.Y), C.int(e.Frame.W), C.int(e.Frame.H)))
 }
 
+// Capture 按范围采集通用窗口和应用专属资源，合并有效条目并分别报告权限不足或应用未运行等情况
 func (Mac) Capture(ctx context.Context, sc Scope) ([]Entry, []Report) {
 	var entries []Entry
 	var logs []Report
@@ -73,6 +82,7 @@ func (Mac) Capture(ctx context.Context, sc Scope) ([]Entry, []Report) {
 		if err != nil {
 			logs = append(logs, Report{"窗口", Failed, err.Error()})
 		}
+		// 已请求专属采集的应用由自动化接口提供更完整的记录，跳过通用窗口结果以免重复
 		for _, v := range live {
 			if v.Bundle == Finder && sc.Finder || v.Bundle == AppleTerminal && sc.Terminal || v.Bundle == Ghostty && sc.Ghostty || v.Bundle == Chrome && sc.Chrome || v.Bundle == Safari && sc.Safari {
 				continue
@@ -113,6 +123,7 @@ func (Mac) Capture(ctx context.Context, sc Scope) ([]Entry, []Report) {
 	return entries, logs
 }
 
+// localOpen 重新检查本地目标和指定应用后，使用系统 open 命令按资源类型打开目标
 func localOpen(ctx context.Context, e Entry) error {
 	args := []string{}
 	if e.Kind != Link {
@@ -148,6 +159,7 @@ func localOpen(ctx context.Context, e Entry) error {
 	return nil
 }
 
+// applyWindow 优先定位并复用现有窗口，无法匹配时请求系统打开，再有限次重试布局恢复
 func applyWindow(ctx context.Context, e Entry) Report {
 	r := Report{Name: e.Name, Status: Opened, Detail: "已交给系统打开"}
 	if e.Kind == Application || e.Kind == Window {
@@ -156,6 +168,7 @@ func applyWindow(ctx context.Context, e Entry) Report {
 			r.Status = Reused
 		}
 	}
+	// 用户指定其他打开方式时，原应用的窗口标识和布局不再适用
 	canLayout := e.Opener == "" && (e.Frame.W > 0 || e.Kind == Window)
 	check := func() bool {
 		if !canLayout {

@@ -10,10 +10,12 @@ import (
 	as "github.com/num-scope/deskfold/appstate"
 )
 
+// Catalog 按服务编号索引可由多个工作区共用的服务配置
 type Catalog map[string]Spec
 
-// Order makes a stable dependency ordering, refusing cycles or missing services.
+// Order 按依赖关系展开目标服务，每项只出现一次且前置服务在先，遇到缺失配置或循环依赖时返回错误
 func (c Catalog) Order(ids []string) ([]string, error) {
+	// 未访问的编号默认为 0，1 表示还在当前递归路径上，2 表示已完成排序
 	state := map[string]int{}
 	var order []string
 	var add func(string) error
@@ -46,6 +48,9 @@ func (c Catalog) Order(ids []string) ([]string, error) {
 	return order, nil
 }
 
+// Launch 按依赖顺序启动目标并复用已就绪的服务，前置服务未就绪时跳过依赖它的服务
+//
+// 自动启动时保留手动启动策略，即使该服务是其他目标的前置依赖
 func (m *Manager) Launch(ctx context.Context, c Catalog, ids []string, automatic bool) []as.Report {
 	var targets []string
 	for _, id := range ids {
@@ -98,8 +103,9 @@ func (m *Manager) Launch(ctx context.Context, c Catalog, ids []string, automatic
 	return logs
 }
 
-// Sleep skips all resources shared between workspaces, and the dependency
-// closure of every process that should keep running.
+// Sleep 按依赖顺序的逆序停止目标，始终保留范围外运行服务及其依赖
+//
+// 自动休眠还会保留共享、未启用休眠或未就绪的服务，手动停止可明确指定这些目标
 func (m *Manager) Sleep(ctx context.Context, c Catalog, ids []string, references map[string]int, manual bool) []as.Report {
 	if len(ids) == 0 || ctx.Err() != nil {
 		return nil
@@ -118,6 +124,7 @@ func (m *Manager) Sleep(ctx context.Context, c Catalog, ids []string, references
 			keep = append(keep, id)
 		}
 	}
+	// 保留集合需要包含全部间接依赖，否则休眠底层服务会中断仍在运行的上层服务
 	keep, err = c.Order(keep)
 	if err != nil {
 		return []as.Report{{Name: "服务", Status: as.Failed, Detail: err.Error()}}
@@ -148,6 +155,7 @@ func (m *Manager) Sleep(ctx context.Context, c Catalog, ids []string, references
 		} else if err := m.Stop(id); err != nil {
 			r.Status = as.Failed
 			r.Detail = err.Error()
+			// 停止失败时该服务可能仍在运行，后续不能继续停止它依赖的服务
 			chain, _ := c.Order([]string{id})
 			keep = append(keep, chain...)
 		} else if states[id].RSS > 0 {

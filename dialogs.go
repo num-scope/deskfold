@@ -14,6 +14,7 @@ import (
 	d "github.com/num-scope/deskfold/internal/desktop"
 )
 
+// modalView 按弹窗类型分派工作区、资源和服务操作，停止或移除共享服务前显示影响范围
 func (a *app) modalView(m *modal, panel ui.Element) {
 	panel.Style(s.Width(504), s.Gap(16), s.Padding(24))
 	switch m.kind {
@@ -83,6 +84,7 @@ func (a *app) modalView(m *modal, panel ui.Element) {
 	}
 }
 
+// buttons 为弹窗提供统一的取消和提交操作，由调用方决定提交成功后的行为
 func (a *app) buttons(label string, submit func()) {
 	ui.Row().Style(s.Gap(8), d.Fixed).Children(func() {
 		ui.Spacer()
@@ -91,10 +93,12 @@ func (a *app) buttons(label string, submit func()) {
 	})
 }
 
+// formError 订阅当前表单的错误消息，仅在存在错误时显示提示
 func formError(msg *ui.Signal[string]) {
 	ui.Show(func() bool { return msg.Get() != "" }, func() { ui.Text(msg).Style(s.TextColor(d.Error), s.FontSize(13), s.MaxLines(2)).Tooltip(msg) })
 }
 
+// confirm 在确认按钮触发时运行提交函数，失败时将错误留在当前表单供用户修正
 func (a *app) confirm(title string, fn func() error) {
 	msg := ui.NewSignal("")
 	formError(msg)
@@ -105,6 +109,7 @@ func (a *app) confirm(title string, fn func() error) {
 	})
 }
 
+// formField 将字段标签和自定义输入控件放入同一容器，统一表单间距
 func formField(label string, content func()) ui.Element {
 	return ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Text(label).Style(d.Strong, s.FontSize(13))
@@ -112,6 +117,7 @@ func formField(label string, content func()) ui.Element {
 	})
 }
 
+// folderInput 允许手动输入目录或从系统选择器填入路径，两种操作共用同一个编辑值
 func (a *app) folderInput(value *ui.Signal[string], title string) {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		ui.TextInput(value).Label("输入"+title).Placeholder("选择或输入完整路径").Style(d.Flex, s.Height(32))
@@ -125,6 +131,7 @@ func (a *app) folderInput(value *ui.Signal[string], title string) {
 	})
 }
 
+// workspaceEditor 用空白表单新建工作区，或以当前配置初始化表单，提交时一并保存目录和跟踪选项
 func (a *app) workspaceEditor(create bool) {
 	w := a.here()
 	title, submit := "工作区设置", "保存"
@@ -164,6 +171,7 @@ func (a *app) workspaceEditor(create bool) {
 	})
 }
 
+// addDialog 提供本地资源、终端目录和网页的添加入口，按平台能力显示窗口采集和浏览器选项
 func (a *app) addDialog() {
 	ui.Text("添加资源").Style(d.Title)
 	ui.Row().Style(s.Gap(8)).Children(func() {
@@ -241,10 +249,12 @@ func (a *app) addDialog() {
 	a.buttons("添加网页", submit)
 }
 
+// canFollow 检查条目是否具有可供下次匹配的窗口标识，或同时包含应用标识和窗口布局
 func canFollow(e as.Entry) bool {
 	return e.Anchor != "" || (e.Bundle != "" && e.Frame.W > 0)
 }
 
+// itemDialog 编辑单个资源的打开方式、跟踪策略和保留的标签页，校验通过后记录修改前的现场
 func (a *app) itemDialog(index int) {
 	w := a.here()
 	if index < 0 || index >= len(w.Items) {
@@ -330,6 +340,7 @@ func (a *app) itemDialog(index int) {
 			v.Active = 0
 			for i, sel := range selected {
 				if !sel.Peek() {
+					// 排除部分标签后停止整窗跟踪，避免下次刷新又把已移除的网页加入工作区
 					v.Follow = false
 					continue
 				}
@@ -353,6 +364,7 @@ func (a *app) itemDialog(index int) {
 	})
 }
 
+// access 说明平台权限与本地数据的保存范围，并提供当前工作区数据目录入口
 func (a *app) access() {
 	ui.Text("权限与数据").Style(d.Title)
 	a.automationSettings()
@@ -368,6 +380,8 @@ func (a *app) access() {
 		d.Action("关闭", nil, true, a.close)
 	})
 }
+
+// candidates 预览采集结果，默认不勾选任何资源，确认后只合并选中项并按需启用窗口跟踪
 func (a *app) candidates(m *modal) {
 	selected := make([]*ui.Signal[bool], len(m.candidates))
 	for i := range selected {

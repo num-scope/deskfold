@@ -18,6 +18,9 @@ import (
 //go:embed automation.js
 var script string
 
+// automate 调用内嵌的 macOS 自动化脚本，用标准输入传递 JSON 参数并解析返回值
+//
+// entry 为空时读取现场，否则请求恢复或聚焦指定窗口
 func automate(ctx context.Context, bundle string, pid int, entry *Entry, reply any) error {
 	sub, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
@@ -47,6 +50,7 @@ func automate(ctx context.Context, bundle string, pid int, entry *Entry, reply a
 	return json.Unmarshal(data, reply)
 }
 
+// terminalCWD 按终端设备查找已知 shell 进程的工作目录，设备名无效或查找失败时返回空字符串
 func terminalCWD(ctx context.Context, tty string) string {
 	if !strings.HasPrefix(tty, "/dev/ttys") {
 		return ""
@@ -84,6 +88,8 @@ func terminalCWD(ctx context.Context, tty string) string {
 	}
 	return result
 }
+
+// readAutomation 将应用返回的目录、终端和浏览器记录转换为可恢复条目，过滤无效路径及网址
 func readAutomation(ctx context.Context, bundle string, pid int) ([]Entry, error) {
 	var rows []Entry
 	if err := automate(ctx, bundle, pid, nil, &rows); err != nil {
@@ -140,6 +146,7 @@ func readAutomation(ctx context.Context, bundle string, pid int) ([]Entry, error
 			v.Name += " · " + title
 		}
 		if v.Anchor != "" {
+			// 窗口编号可能在应用重启后复用，附加进程号以区分不同运行实例
 			v.Anchor = fmt.Sprintf("%d:%s", pid, v.Anchor)
 		}
 		if v.Validate() == nil {
@@ -149,6 +156,7 @@ func readAutomation(ctx context.Context, bundle string, pid int) ([]Entry, error
 	return result, nil
 }
 
+// restoreBrowser 恢复或复用标签页并更新可跟踪的窗口标识，标签分散或混有无关页面时暂停跟踪
 func restoreBrowser(ctx context.Context, v *Entry) Report {
 	var r struct {
 		ID                     string
@@ -187,9 +195,13 @@ func restoreBrowser(ctx context.Context, v *Entry) Report {
 	return Report{v.Name, state, detail}
 }
 
+// Restore 按顺序恢复条目，浏览器按标签组处理，终端和访达可按目录复用现有会话
+//
+// 返回更新后的条目副本及操作报告，取消时保留尚未处理的条目
 func (Mac) Restore(ctx context.Context, entries []Entry) ([]Entry, []Report) {
 	out := append([]Entry(nil), entries...)
 	var logs []Report
+	// 同一次恢复中按应用复用采集结果，避免为每个目录重复查询所有窗口
 	existingByApp := map[string][]Entry{}
 	for i, v := range out {
 		if ctx.Err() != nil {

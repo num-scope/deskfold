@@ -1,5 +1,4 @@
-// Package appstate models restorable resources independently of Deskfold's UI.
-// Endpoints contain references only: no document bytes, shell history or cookies.
+// Package appstate 描述可恢复的资源及平台操作，保存引用和窗口信息，文档内容、命令历史和浏览器凭据不进入快照
 package appstate
 
 import (
@@ -21,6 +20,7 @@ const (
 	AppleTerminal = "com.apple.Terminal"
 )
 
+// Kind 区分资源类型，决定条目的校验规则和恢复方式
 type Kind string
 
 const (
@@ -33,8 +33,13 @@ const (
 	Window      Kind = "window"
 )
 
+// Rect 记录窗口左上角的屏幕坐标与尺寸，宽度为零表示没有可恢复的布局
 type Rect struct{ X, Y, W, H int }
+
+// Tab 保留网页地址与标题，恢复时以地址识别已打开的标签页
 type Tab struct{ URL, Title string }
+
+// Entry 描述一个可恢复的资源，Target 保存目标路径或网址，Anchor 标识采集时的窗口或会话
 type Entry struct {
 	Kind         Kind
 	Name, Target string
@@ -44,17 +49,20 @@ type Entry struct {
 	Anchor       string
 	Tabs         []Tab
 	Active       int
-	// Follow is opt-in for a particular captured window across switches.
+	// Follow 允许切换工作区时用匹配到的窗口更新这条记录
 	Follow bool
 	Reuse  bool
 }
 
+// Key 生成合并和跟踪时使用的资源键，支持窗口标识的条目优先按 Anchor 区分同一目标的多个窗口
 func (e Entry) Key() string {
 	if e.Anchor != "" && (e.Kind == Browser || e.Kind == Window || e.Kind == Terminal || e.Kind == Directory) {
 		return string(e.Kind) + "\n" + e.Bundle + "\n" + e.Anchor
 	}
 	return string(e.Kind) + "\n" + e.Bundle + "\n" + e.Target
 }
+
+// Label 返回资源类型的中文显示名，未识别的类型统一标为未知
 func (e Entry) Label() string {
 	switch e.Kind {
 	case File:
@@ -74,6 +82,8 @@ func (e Entry) Label() string {
 	}
 	return "未知"
 }
+
+// Detail 按资源类型生成列表副标题，优先展示指定的打开方式，其次展示标签数量、窗口尺寸或目标地址
 func (e Entry) Detail() string {
 	if e.Opener != "" {
 		return filepath.Base(e.Opener) + "  ·  " + e.Target
@@ -97,15 +107,19 @@ func (e Entry) Detail() string {
 	return e.Target
 }
 
+// IsWeb 检查地址是否为带主机名且不含用户凭据、回车、换行和空字节的 HTTP 或 HTTPS 链接
 func IsWeb(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(value, "\r\n\x00")
 }
+
+// AvailableApplication 检查本地路径当前是否存在，并按所在平台的规则确认它能作为应用选择
 func AvailableApplication(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && IsApplication(path, info)
 }
 
+// Validate 检查资源类型、名称、目标格式和指定的打开方式，实际路径的可用性由恢复流程检查
 func (e Entry) Validate() error {
 	if e.Opener != "" {
 		ext := strings.ToLower(filepath.Ext(e.Opener))
@@ -148,6 +162,7 @@ func (e Entry) Validate() error {
 	return nil
 }
 
+// Outcome 区分资源或服务的处理结果，供界面判断是否需要提示用户检查
 type Outcome string
 
 const (
@@ -162,31 +177,39 @@ const (
 	Canceled Outcome = "已取消"
 )
 
+// Report 记录单个操作的对象、结果和说明，用于汇总一次批量操作
 type Report struct {
 	Name   string
 	Status Outcome
 	Detail string
 }
+
+// Scope 指定允许采集的资源来源，Bundles 用于限制通用窗口采集涉及的应用
 type Scope struct {
 	Windows, Finder, Chrome, Safari, Terminal, Ghostty bool
 	Bundles                                            []string
 }
+
+// Capturer 表示平台支持按范围采集窗口，返回可恢复条目和各来源的诊断信息
 type Capturer interface {
+	// Capture 按指定范围返回候选条目和诊断信息，由调用方决定哪些结果需要保存
 	Capture(context.Context, Scope) ([]Entry, []Report)
 }
 
+// Backend 定义资源恢复接口，返回更新后的资源列表与逐项处理报告
 type Backend interface {
+	// Restore 依次恢复资源，返回的条目可能包含本次匹配到的新窗口标识
 	Restore(context.Context, []Entry) ([]Entry, []Report)
 }
 
-// Refresh follows only resources chosen by the user. A closed window,
-// disabled permission or transient failure must never erase its snapshot.
+// Refresh 仅刷新已经启用跟踪的资源，未找到对应窗口时保留上次记录
 func Refresh(ctx context.Context, backend Backend, old []Entry) ([]Entry, []Report) {
 	return RefreshProject(ctx, backend, old, "")
 }
 
-// RefreshProject can also follow documents opened from a user-selected folder.
-// Only open document URLs reported by macOS are inspected. It never walks a project.
+// RefreshProject 更新匹配到的已跟踪条目，并按需加入项目目录下新打开的文档
+//
+// 候选文件来自系统报告的已打开窗口，整个过程无需递归扫描项目目录
 func RefreshProject(ctx context.Context, backend Backend, old []Entry, project string) ([]Entry, []Report) {
 	out := append([]Entry(nil), old...)
 	var sc Scope
@@ -251,6 +274,7 @@ func RefreshProject(ctx context.Context, backend Backend, old []Entry, project s
 				break
 			}
 			v.Follow = true
+			// 窗口快照只反映现场状态，复用策略和指定的打开方式应沿用用户的选择
 			v.Reuse = e.Reuse
 			v.Opener = e.Opener
 			out[i] = v
@@ -268,6 +292,7 @@ func RefreshProject(ctx context.Context, backend Backend, old []Entry, project s
 				known[e.Target] = true
 			}
 		}
+		// 先解析根目录和候选文件的符号链接，再判断真实路径是否位于项目内
 		root, err := filepath.EvalSymlinks(project)
 		if err != nil {
 			logs = append(logs, Report{"项目文档", Partial, "项目目录不可用，已保留之前的文件记录"})
@@ -305,11 +330,13 @@ func RefreshProject(ctx context.Context, backend Backend, old []Entry, project s
 	return out, logs
 }
 
+// IsDocument 筛选可按普通文档打开的文件，排除可执行文件及已列出的脚本、安装包和快捷方式
 func IsDocument(path string, info os.FileInfo) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	return info.Mode().IsRegular() && info.Mode()&0111 == 0 && !slices.Contains([]string{".command", ".sh", ".zsh", ".tool", ".terminal", ".webloc", ".url", ".scpt", ".workflow", ".app", ".pkg", ".dmg", ".jar", ".action", ".osax", ".exe", ".bat", ".cmd", ".com", ".msi", ".lnk", ".ps1", ".vbs", ".wsf", ".hta", ".scr", ".desktop", ".appimage"}, ext)
 }
 
+// Merge 按资源键合并条目，已有条目原位更新，新条目按传入顺序追加
 func Merge(old []Entry, add ...Entry) []Entry {
 	out := append([]Entry(nil), old...)
 	index := map[string]int{}
